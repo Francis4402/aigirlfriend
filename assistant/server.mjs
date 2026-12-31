@@ -1,0 +1,104 @@
+import { createServer } from 'node:http';
+import { statSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { createChat } from './chat.mjs';
+import { createVoice } from './voice.mjs';
+import sherpa from 'sherpa-onnx-node';
+
+const path = file => fileURLToPath(new URL('../storage/app/ai/' + file, import.meta.url));
+const required = ['model.onnx', 'tokens.txt', 'voices.bin',
+    'tiny.en-encoder.int8.onnx', 'tiny.en-decoder.int8.onnx', 'tiny.en-tokens.txt'];
+for (const file of required) {
+    if (!statSync(path(file), { throwIfNoEntry: false })?.size) {
+        throw new Error('Missing ' + file + '. Run npm run models first.');
+    }
+}
+
+const speech = new sherpa.OfflineRecognizer({
+    modelConfig: {
+        whisper: {
+            encoder: path('tiny.en-encoder.int8.onnx'),
+            decoder: path('tiny.en-decoder.int8.onnx'),
+            language: 'en',
+            task: 'transcribe',
+        },
+        tokens: path('tiny.en-tokens.txt'),
+        numThreads: 3,
+    },
+});
+const speak = createVoice(path);
+const chat = await createChat();
+
+async function transcribe(encoded) {
+    const bytes = Buffer.from(encoded, 'base64');
+    const samples = new Float32Array(bytes.length / 2);
+    for (let i = 0; i < samples.length; i++) samples[i] = bytes.readInt16LE(i * 2) / 32768;
+    const stream = speech.createStream();
+    stream.acceptWaveform({ samples, sampleRate: 16000 });
+    const result = await speech.decodeAsync(stream);
+    return result.text.trim();
+}
+
+async function reply(input, send, signal) {
+    const text = input.text || await transcribe(input.audio);
+    if (!text || signal.aborted) return;
+    send({ type: 'user', text });
+    let pending = '';
+    let speechQueue = Promise.resolve();
+    function phrase(line) {
+        const match = /^\[([0-9](?:,\s*[0-9]){7})\]\s+(.{1,160})$/.exec(line.trim());
+        if (!match) throw new Error('Invalid expression data');
+        const [smile, frown, lift, worry, joy, wide, sad, blink] = match[1].split(',').map(n => Number(n) / 9);
+        const words = match[2];
+        speechQueue = speechQueue.then(async () => {
+            if (signal.aborted) return;
+            const face = { smile, frown, lift, worry, joy, wide, sad, blink };
+            const sound = input.sound ? await speak(words, face) : {};
+            send({ type: 'phrase', text: words, face, ...sound });
+        });
+    }
+    await chat(input.history, text, signal, chunk => {
+        pending += chunk;
+        const lines = pending.split('\n');
+        pending = lines.pop();
+        for (const line of lines) if (line.trim()) phrase(line);
+    });
+    if (pending.trim()) phrase(pending);
+    await speechQueue;
+}
+
+let queue = Promise.resolve();
+const server = createServer(async (request, response) => {
+    if (request.method !== 'POST' || request.url !== '/turn' || request.headers['content-type'] !== 'application/json') {
+        response.writeHead(404).end();
+        return;
+    }
+    const controller = new AbortController();
+    response.on('close', () => controller.abort());
+    response.setHeader('Content-Type', 'application/x-ndjson');
+    const send = message => {
+        if (!controller.signal.aborted) response.write(JSON.stringify(message) + '\n');
+    };
+    try {
+        const chunks = [];
+        let length = 0;
+        for await (const chunk of request) {
+            length += chunk.length;
+            if (length > 1400000) throw new Error('Input too large');
+            chunks.push(chunk);
+        }
+        const input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        const task = queue.then(() => reply(input, send, controller.signal));
+        queue = task.catch(() => {});
+        await task;
+        send({ type: 'done' });
+    } catch (error) {
+        if (!controller.signal.aborted) {
+            console.error(error.message);
+            send({ type: 'error' });
+        }
+    } finally {
+        response.end();
+    }
+});
+server.listen(8765, '127.0.0.1', () => console.log('Yuna is ready on port 8765.'));
