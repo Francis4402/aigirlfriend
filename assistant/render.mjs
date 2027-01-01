@@ -24,19 +24,23 @@ const server = createServer((req, res) => {
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
     res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
     const pathname = req.url.split('?')[0];
-    if (pathname === '/yuna.vrm' || /^\/build\/assets\/[\w-]+\.(?:wasm|mjs)$/.test(pathname)) {
+    if (pathname === '/yuna.vrm' || /^\/build\/assets\/[\w.-]+\.(?:wasm|mjs|js)$/.test(pathname)) {
         const file = 'public' + pathname;
-        const stat = statSync(file, { throwIfNoEntry: false });
+        const compressed = /\bgzip\b/.test(req.headers['accept-encoding'] || '')
+            && statSync(file + '.gz', { throwIfNoEntry: false });
+        const stat = compressed || statSync(file, { throwIfNoEntry: false });
         if (!stat?.isFile()) return res.writeHead(404).end();
         const type = pathname.endsWith('.wasm') ? 'application/wasm'
-            : pathname.endsWith('.mjs') ? 'text/javascript' : 'model/gltf-binary';
+            : pathname.endsWith('.vrm') ? 'model/gltf-binary' : 'text/javascript';
         res.writeHead(200, {
             'Content-Type': type,
             'Content-Length': stat.size,
-            'Cache-Control': 'public, max-age=86400',
+            'Cache-Control': 'public, max-age=86400, no-transform',
+            'Vary': 'Accept-Encoding',
+            ...(compressed && { 'Content-Encoding': 'gzip' }),
         });
         if (req.method === 'HEAD') return res.end();
-        createReadStream(file).pipe(res);
+        createReadStream(compressed ? file + '.gz' : file).pipe(res);
         return;
     }
     const upstream = request({

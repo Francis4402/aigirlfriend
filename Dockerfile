@@ -13,6 +13,7 @@ COPY . .
 RUN composer install --no-dev --prefer-dist --no-interaction --optimize-autoloader \
     && npm ci --include=dev --no-audit --no-fund \
     && npm run build \
+    && gzip -nk public/build/assets/*.wasm public/build/assets/*.js \
     && npm prune --omit=dev --no-audit --no-fund \
     && chown -R www-data:www-data storage bootstrap/cache
 USER www-data
