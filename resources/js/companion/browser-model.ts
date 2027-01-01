@@ -7,75 +7,157 @@ import type { Turn, ReplyEvent } from './conversation';
 const voiceModels = 'https://huggingface.co/abastian/kokoro-en-v0_19/resolve/main/';
 const speechModels = 'https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny.en/resolve/main/';
 
-export async function loadBrowserModel(files: File[], onProgress: (value: string) => void) {
-    const model = files.find(file => file.name.toLowerCase().endsWith('.gguf'));
+export type VoiceStatus = { state: 'loading' | 'ready' | 'error'; message: string };
+
+export async function loadBrowserModel(
+    files: File[],
+    onProgress: (value: string) => void,
+    onVoiceStatus: (status: VoiceStatus) => void,
+) {
+    const models = files.filter(file => file.name.toLowerCase().endsWith('.gguf'));
+    const model = models.find(file => file.name === 'chat.gguf') ?? models[0];
     if (!model) throw new Error('Choose a GGUF chat model.');
+    if (models.length > 1 && model.name !== 'chat.gguf') throw new Error('Multiple models found. Choose a GGUF file.');
     const magic = await model.slice(0, 4).text();
     if (magic !== 'GGUF') throw new Error('This file is not a GGUF model.');
     const engine = new Wllama({ default: new URL(wasm, location.href).href }, { suppressNativeLog: true });
     const local = new Map(files.map(file => [file.name, file]));
-    const speech = new Worker(new URL('./speech.worker.ts', import.meta.url), { type: 'module' });
+    const lifetime = new AbortController();
+    let speech: Worker | undefined;
+    let voiceReady = false;
+    let recognition: Promise<unknown> | undefined;
     const jobs = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
     let nextJob = 0;
-    speech.onmessage = ({ data }) => {
-        const job = jobs.get(data.id);
-        if (!job) return;
-        jobs.delete(data.id);
-        if (data.error) job.reject(new Error(data.error));
-        else job.resolve(data.result);
-    };
-    speech.onerror = () => {
-        for (const job of jobs.values()) job.reject(new Error('Voice engine could not start.'));
+    function stopSpeech() {
+        speech?.terminate();
+        speech = undefined;
+        recognition = undefined;
+        voiceReady = false;
+        for (const job of jobs.values()) job.reject(new Error('Voice engine stopped.'));
         jobs.clear();
-    };
+    }
+    function startSpeech() {
+        const worker = new Worker(new URL('./speech.worker.ts', import.meta.url), { type: 'module' });
+        worker.onmessage = ({ data }) => {
+            const job = jobs.get(data.id);
+            if (!job) return;
+            jobs.delete(data.id);
+            if (data.error) job.reject(new Error(data.error));
+            else job.resolve(data.result);
+        };
+        worker.onerror = worker.onmessageerror = () => {
+            if (worker !== speech) return;
+            stopSpeech();
+            onVoiceStatus({ state: 'error', message: 'Voice stopped. You can still use text.' });
+        };
+        return worker;
+    }
     function run<T>(action: string, input: object): Promise<T> {
+        lifetime.signal.throwIfAborted();
+        speech ??= startSpeech();
         const id = ++nextJob;
         return new Promise<T>((resolve, reject) => {
             jobs.set(id, { resolve: result => resolve(result as T), reject });
-            speech.postMessage({ id, action, ...input });
+            speech!.postMessage({ id, action, ...input });
         });
     }
     function dispose() {
-        speech.terminate();
-        for (const job of jobs.values()) job.reject(new Error('Model closed'));
-        jobs.clear();
+        lifetime.abort();
+        stopSpeech();
         void engine.exit().catch(() => {});
     }
-    async function asset(name: string, source: string) {
+    async function asset(name: string, source: string, signal = lifetime.signal, progress?: (message: string) => void) {
         const file = local.get(name);
         if (file) return file;
         const url = source + name;
         const cache = await caches.open('yuna-speech-v1');
         const cached = await cache.match(url);
         if (cached) return cached.blob();
-        onProgress('Downloading ' + name + '…');
-        const response = await fetch(url, { credentials: 'omit' });
-        if (!response.ok) throw new Error('Choose the model folder to load the voice files locally.');
-        const blob = await response.blob();
-        await cache.put(url, new Response(blob)).catch(() => {});
-        return blob;
+        const download = new AbortController();
+        const requestSignal = AbortSignal.any([signal, download.signal]);
+        let timeout = window.setTimeout(() => download.abort(), 30000);
+        try {
+            progress?.('Downloading Yuna’s voice…');
+            const response = await fetch(url, { credentials: 'omit', signal: requestSignal });
+            if (!response.ok || !response.body) throw new Error('Download failed.');
+            if (!progress) {
+                const blob = await response.blob();
+                void cache.put(url, new Response(blob)).catch(() => {});
+                return blob;
+            }
+            const reader = response.body.getReader();
+            const chunks: BlobPart[] = [];
+            let bytes = 0;
+            let lastMB = 0;
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                clearTimeout(timeout);
+                timeout = window.setTimeout(() => download.abort(), 30000);
+                chunks.push(value);
+                bytes += value.byteLength;
+                const mb = Math.floor(bytes / 1e6);
+                if (mb !== lastMB) {
+                    lastMB = mb;
+                    progress?.('Downloading Yuna’s voice · ' + mb + ' MB');
+                }
+            }
+            const blob = new Blob(chunks);
+            void cache.put(url, new Response(blob)).catch(() => {});
+            return blob;
+        } finally {
+            clearTimeout(timeout);
+        }
+    }
+
+    async function prepareVoice() {
+        const attempt = new AbortController();
+        const signal = AbortSignal.any([lifetime.signal, attempt.signal]);
+        const progress = (message: string) => {
+            if (!signal.aborted) onVoiceStatus({ state: 'loading', message });
+        };
+        progress('Preparing Yuna’s voice…');
+        let timeout: number | undefined;
+        try {
+            const [model, tokens, voices] = await Promise.all([
+                asset('model.onnx', voiceModels, signal, progress),
+                asset('tokens.txt', voiceModels, signal),
+                asset('voices.bin', voiceModels, signal),
+            ]);
+            lifetime.signal.throwIfAborted();
+            progress('Preparing Yuna’s voice…');
+            await Promise.race([
+                run('voice', { model, tokens, voices }),
+                new Promise<never>((_, reject) => {
+                    timeout = window.setTimeout(() => reject(new Error('Voice setup timed out.')), 45000);
+                }),
+            ]);
+            voiceReady = true;
+            onVoiceStatus({ state: 'ready', message: '' });
+        } catch {
+            if (lifetime.signal.aborted) return;
+            stopSpeech();
+            onVoiceStatus({ state: 'error', message: 'Voice setup failed. You can still use text.' });
+        } finally {
+            attempt.abort();
+            clearTimeout(timeout);
+        }
     }
 
     try {
         onProgress('Loading ' + model.name + '…');
+        void prepareVoice();
         await engine.loadModel([model], {
             n_ctx: 4096,
             n_threads: Math.min(6, Math.max(1, Math.floor(navigator.hardwareConcurrency / 2))),
             n_gpu_layers: engine.isSupportWebGPU() ? 999 : 0,
             reasoning: false,
         });
-        onProgress('Preparing Yuna’s voice…');
-        await run('voice', {
-            model: await asset('model.onnx', voiceModels),
-            tokens: await asset('tokens.txt', voiceModels),
-            voices: await asset('voices.bin', voiceModels),
-        });
     } catch (error) {
         dispose();
         throw error;
     }
 
-    let recognition: Promise<unknown> | undefined;
     async function* reply(input: { text: string } | { audio: string }, history: Turn[], signal: AbortSignal): AsyncGenerator<ReplyEvent> {
         let text: string;
         if ('audio' in input) {
@@ -119,7 +201,9 @@ export async function loadBrowserModel(files: File[], onProgress: (value: string
                 const [smile = 0, frown = 0, lift = 0, worry = 0, joy = 0, wide = 0, sad = 0, blink = 0] = weights;
                 const face = { smile, frown, lift, worry, joy, wide, sad, blink };
                 const words = match?.[2] ?? line.trim();
-                const sound = await run<Pick<Phrase, 'pcm' | 'sampleRate'>>('speak', { text: words, face });
+                const sound = voiceReady
+                    ? await run<Pick<Phrase, 'pcm' | 'sampleRate'>>('speak', { text: words, face })
+                    : {};
                 signal.throwIfAborted();
                 return { type: 'phrase' as const, text: words, face, ...sound };
             };
@@ -143,5 +227,5 @@ export async function loadBrowserModel(files: File[], onProgress: (value: string
         }
         yield { type: 'done' };
     }
-    return { reply, dispose };
+    return { reply, dispose, prepareVoice };
 }

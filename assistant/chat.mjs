@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { persona } from './persona.mjs';
 import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -7,10 +7,21 @@ const env = fileURLToPath(new URL('../.env', import.meta.url));
 if (existsSync(env)) process.loadEnvFile(env);
 
 const { AI_CHAT_BASE_URL, AI_CHAT_API_KEY, AI_CHAT_MODEL, AI_CHAT_ADAPTER } = process.env;
+function localModelPath() {
+    if (process.env.AI_CHAT_GGUF) return resolve(process.env.AI_CHAT_GGUF);
+    const directory = fileURLToPath(new URL('../storage/app/ai/', import.meta.url));
+    const defaultModel = resolve(directory, 'chat.gguf');
+    if (existsSync(defaultModel)) return defaultModel;
+    const models = readdirSync(directory, { withFileTypes: true })
+        .filter(file => file.isFile() && file.name.toLowerCase().endsWith('.gguf'));
+    if (models.length === 1) return resolve(directory, models[0].name);
+    throw new Error('Set AI_CHAT_GGUF to the model path or place one GGUF in storage/app/ai.');
+}
+
 async function localChat() {
+    const modelPath = localModelPath();
     const { getLlama, LlamaChatSession } = await import('node-llama-cpp');
     const llama = await getLlama({ gpu: false });
-    const modelPath = resolve(process.env.AI_CHAT_GGUF || 'storage/app/ai/chat.gguf');
     const model = await llama.loadModel({ modelPath });
     const context = await model.createContext({ contextSize: 4096, threads: 6 });
     const sequence = context.getSequence();

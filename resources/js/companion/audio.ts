@@ -22,14 +22,14 @@ export class Playback {
     }
 
     async play(phrase: Phrase, start: () => void, end: () => void) {
-        if (!phrase.pcm || !phrase.sampleRate) {
-            start();
-            return;
-        }
-        const bytes = atob(phrase.pcm);
-        const buffer = this.context.createBuffer(1, bytes.length / 2, phrase.sampleRate);
+        const bytes = phrase.pcm ? atob(phrase.pcm) : '';
+        // Keep silent subtitles in the playback queue so they can be interrupted.
+        const rate = phrase.sampleRate ?? 8000;
+        const seconds = Math.max(2, phrase.text.split(/\s+/).length / 3);
+        const length = bytes.length ? bytes.length / 2 : Math.ceil(seconds * rate);
+        const buffer = this.context.createBuffer(1, length, rate);
         const samples = buffer.getChannelData(0);
-        for (let i = 0; i < samples.length; i++) {
+        for (let i = 0; i < bytes.length / 2; i++) {
             const word = bytes.charCodeAt(i * 2) | (bytes.charCodeAt(i * 2 + 1) << 8);
             samples[i] = (word << 16 >> 16) / 32768;
         }

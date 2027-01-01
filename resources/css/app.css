@@ -123,6 +123,13 @@ nav { gap: 10px; }
     font-weight: 550;
 }
 .modes svg { width: 17px; height: 17px; }
+.modes button:disabled { opacity: .55; cursor: default; }
+.voice-status {
+    font-size: 14px;
+    text-align: center;
+    text-shadow: 0 1px 5px #1c0d21;
+}
+.voice-status button { margin-left: 8px; text-decoration: underline; }
 .modes [aria-pressed=true], .action, .action:hover, .voice-action {
     color: var(--ink);
     background: var(--peach);
@@ -168,6 +175,7 @@ nav { gap: 10px; }
     .room::after { background: linear-gradient(0deg, #190f22e6, transparent 55%); }
 }
 .model-picker { width: 100%; text-align: center; }
+.reconnect { max-width: 100%; padding: 10px 16px; margin-bottom: 10px; overflow-wrap: anywhere; }
 .model-actions { display: flex; justify-content: center; gap: 10px; }
 .model-actions button { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 0 16px; min-height: 48px; font-weight: 600; font-size: 15px; }
 .model-actions .voice-action { flex: initial; }

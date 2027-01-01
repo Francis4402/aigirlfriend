@@ -3,13 +3,16 @@ import {
     ArrowUp, Check, Maximize2, MessageCircle, Mic, Minimize2, RotateCcw,
     Square, Volume2, VolumeX, FolderOpen, Cpu,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useConversation } from '../companion/conversation';
-import type { loadBrowserModel } from '../companion/browser-model';
+import { modelFiles, pickModel, rememberModel, savedModel, type ModelHandle } from '../companion/model-picker';
+import type { loadBrowserModel, VoiceStatus } from '../companion/browser-model';
 
 export default function Welcome({ browserMode = false }: { browserMode?: boolean }) {
     const [model, setModel] = useState<Awaited<ReturnType<typeof loadBrowserModel>> | null>(null);
     const [progress, setProgress] = useState('');
+    const [reconnect, setReconnect] = useState<ModelHandle | null>(null);
+    const [voiceStatus, setVoiceStatus] = useState<VoiceStatus>({ state: 'ready', message: '' });
     const [modelError, setModelError] = useState('');
     const chat = useConversation(model?.reply);
     const picker = useRef<HTMLInputElement>(null);
@@ -25,18 +28,65 @@ export default function Welcome({ browserMode = false }: { browserMode?: boolean
 
     useEffect(() => () => model?.dispose(), [model]);
 
-    async function choose(files: File[]) {
-        if (!files.length || progress) return;
+    const choose = useCallback(async (selection: File[] | ModelHandle) => {
         setModelError('');
         setProgress('Starting local AI…');
         try {
+            const files = Array.isArray(selection) ? selection : await modelFiles(selection);
             const { loadBrowserModel } = await import('../companion/browser-model');
-            setModel(await loadBrowserModel(files, setProgress));
+            setModel(await loadBrowserModel(files, setProgress, setVoiceStatus));
+            setReconnect(null);
+            void rememberModel(Array.isArray(selection) ? null : selection).catch(() => {});
         } catch (error) {
-            setModelError(error instanceof Error ? error.message : 'Could not load the model.');
+            setModelError(error instanceof DOMException && error.name === 'NotFoundError'
+                ? 'The saved model moved. Choose its new location.'
+                : error instanceof Error ? error.message : 'Could not load the model.');
         } finally {
             setProgress('');
         }
+    }, []);
+
+    useEffect(() => {
+        if (!browserMode) return;
+        let cancelled = false;
+        setProgress('Checking for a saved model…');
+        void savedModel().then(async handle => {
+            const allowed = handle && await handle.queryPermission() === 'granted';
+            if (cancelled) return;
+            if (handle && allowed) void choose(handle);
+            else {
+                setReconnect(handle ?? null);
+                setProgress('');
+            }
+        }).catch(() => {
+            if (!cancelled) setProgress('');
+        });
+        return () => { cancelled = true; };
+    }, [browserMode, choose]);
+
+    async function openModel(folder: boolean) {
+        try {
+            const handle = await pickModel(folder);
+            if (handle) return choose(handle);
+            const input = picker.current!;
+            input.toggleAttribute('webkitdirectory', folder);
+            input.accept = folder ? '' : '.gguf';
+            input.click();
+        } catch (error) {
+            if (error instanceof DOMException && error.name === 'AbortError') return;
+            setModelError('Could not open the picker. Please try again.');
+        }
+    }
+
+    async function reconnectModel(handle: ModelHandle) {
+        setProgress('Requesting access…');
+        try {
+            if (await handle.requestPermission() === 'granted') return choose(handle);
+        } catch {
+            // The saved file may have moved or access may have been revoked.
+        }
+        setProgress('');
+        setModelError('Allow access to the saved model or choose a new one.');
     }
 
     useEffect(() => {
@@ -76,6 +126,8 @@ export default function Welcome({ browserMode = false }: { browserMode?: boolean
                 <nav aria-label="Conversation controls">
                     {model && <button className="glass icon" title="Change model" aria-label="Change model" onClick={() => {
                         chat.clear();
+                        chat.mode(false);
+                        void rememberModel(null).catch(() => {});
                         setModel(null);
                     }}><Cpu /></button>}
                     <button className="glass icon" aria-label={chat.muted ? 'Unmute Yuna' : 'Mute Yuna'}
@@ -100,19 +152,20 @@ export default function Welcome({ browserMode = false }: { browserMode?: boolean
                         <input ref={picker} type="file" hidden multiple onChange={event => {
                             const files = Array.from(event.target.files ?? []);
                             event.target.value = '';
-                            void choose(files);
+                            if (files.length) void choose(files);
                         }} />
+                        {reconnect && !progress && (
+                            <button className="glass reconnect" onClick={() => void reconnectModel(reconnect)}>
+                                Reopen {reconnect.name}
+                            </button>
+                        )}
                         <div className="model-actions">
-                            <button disabled={!!progress} className="voice-action" onClick={() => {
-                                picker.current!.removeAttribute('webkitdirectory');
-                                picker.current!.accept = '.gguf';
-                                picker.current!.click();
-                            }}><Cpu />Choose GGUF</button>
-                            <button disabled={!!progress} className="glass" onClick={() => {
-                                picker.current!.setAttribute('webkitdirectory', '');
-                                picker.current!.accept = '';
-                                picker.current!.click();
-                            }}><FolderOpen />Model folder</button>
+                            <button disabled={!!progress} className="voice-action" onClick={() => void openModel(false)}>
+                                <Cpu />Choose GGUF
+                            </button>
+                            <button disabled={!!progress} className="glass" onClick={() => void openModel(true)}>
+                                <FolderOpen />Model folder
+                            </button>
                         </div>
                         <p role="status">{progress || 'Runs on this device. Choose a folder with the voice files to skip downloads.'}</p>
                         {modelError && <p role="alert">{modelError}</p>}
@@ -120,11 +173,19 @@ export default function Welcome({ browserMode = false }: { browserMode?: boolean
                 ) : (<>
                 {chat.error && <div className="error" role="alert">{chat.error}</div>}
                 {chat.subtitle && <p className="subtitle" aria-live="polite">{chat.subtitle}</p>}
+                {model && voiceStatus.state !== 'ready' && (
+                    <div className="voice-status" role="status">
+                        {voiceStatus.message}
+                        {voiceStatus.state === 'error' && (
+                            <button onClick={() => void model.prepareVoice()}>Retry voice</button>
+                        )}
+                    </div>
+                )}
                 <div className="modes glass" aria-label="Chat mode" role="group">
                     <button aria-pressed={!chat.voice} onClick={() => chat.mode(false)}>
                         <MessageCircle />Text
                     </button>
-                    <button aria-pressed={chat.voice} onClick={() => chat.mode(true)}>
+                    <button aria-pressed={chat.voice} disabled={voiceStatus.state !== 'ready'} onClick={() => chat.mode(true)}>
                         <Mic />Voice
                     </button>
                 </div>
