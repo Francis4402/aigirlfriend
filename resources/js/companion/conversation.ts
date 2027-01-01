@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { listen, Playback, type Phrase } from './audio';
+import { Playback, type Phrase } from './audio';
+import { listen } from './microphone';
 import type { Motion } from './avatar';
 
 type Turn = { role: 'user' | 'assistant'; text: string };
@@ -49,7 +50,7 @@ export function useConversation() {
     const player = useRef<Playback | null>(null);
     const request = useRef<AbortController | null>(null);
     const microphone = useRef<MediaStream | null>(null);
-    const recording = useRef<ReturnType<typeof listen> | null>(null);
+    const recording = useRef<Awaited<ReturnType<typeof listen>> | null>(null);
     const history = useRef<Turn[]>([]);
     const generation = useRef(0);
 
@@ -58,22 +59,22 @@ export function useConversation() {
         setState(value);
     }
 
-    function stop() {
-        generation.current++;
+    function stopReply() {
         request.current?.abort();
         request.current = null;
-        recording.current?.cancel();
-        recording.current = null;
         player.current?.stop();
         setSubtitle('');
         motion.audio = null;
-        phase('idle');
     }
 
     function release() {
-        stop();
+        generation.current++;
+        stopReply();
+        recording.current?.cancel();
+        recording.current = null;
         microphone.current?.getTracks().forEach(track => track.stop());
         microphone.current = null;
+        phase('idle');
     }
 
     useEffect(() => {
@@ -101,7 +102,7 @@ export function useConversation() {
     }
 
     async function send(input: { text: string } | { audio: string }) {
-        stop();
+        stopReply();
         setError('');
         const output = prepare();
         const controller = new AbortController();
@@ -125,10 +126,11 @@ export function useConversation() {
                         motion.audio = output.analyser;
                         setSubtitle(event.text);
                         phase('speaking');
-                        append({ role: 'assistant', text: event.text });
                     };
                     playing.push(output.play(event, start, () => {
-                        if (!controller.signal.aborted) setSubtitle('');
+                        if (controller.signal.aborted) return;
+                        append({ role: 'assistant', text: event.text });
+                        setSubtitle('');
                     }));
                 } else if (event.type === 'error') {
                     throw new Error('Conversation failed');
@@ -140,10 +142,9 @@ export function useConversation() {
             await Promise.all(playing);
             if (controller.signal.aborted) return;
             if (!heard) setError('No speech detected. Try speaking a little closer.');
-            phase('idle');
+            phase(recording.current ? 'listening' : 'idle');
             motion.audio = null;
             request.current = null;
-            if (microphone.current) startListening();
         } catch {
             if (controller.signal.aborted) return;
             release();
@@ -151,25 +152,40 @@ export function useConversation() {
         }
     }
 
+    function interrupt() {
+        stopReply();
+        setError('');
+        phase('listening');
+    }
+
     async function startListening() {
-        stop();
+        if (recording.current) {
+            interrupt();
+            return;
+        }
+        release();
         setError('');
         const current = generation.current;
         phase('listening');
         try {
             const output = prepare();
-            const stream = microphone.current ?? await navigator.mediaDevices.getUserMedia({
-                audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+            const stream = await navigator.mediaDevices.getUserMedia({
+                audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false, channelCount: 1 },
             });
             if (current !== generation.current) {
                 stream.getTracks().forEach(track => track.stop());
                 return;
             }
             microphone.current = stream;
-            recording.current = listen(output.context, stream, audio => void send({ audio }), () => {
+            const input = await listen(output, stream, interrupt, audio => void send({ audio }), () => {
                 release();
                 setError('Couldn’t record audio. Please try again.');
             });
+            if (current !== generation.current) {
+                input.cancel();
+                return;
+            }
+            recording.current = input;
         } catch {
             if (current !== generation.current) return;
             release();

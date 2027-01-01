@@ -46,7 +46,7 @@ async function reply(input, send, signal) {
     let pending = '';
     let speechQueue = Promise.resolve();
     function phrase(line) {
-        const match = /^\[([0-9](?:,\s*[0-9]){7})\]\s+(.{1,160})$/.exec(line.trim());
+        const match = /^\[([0-9](?:,\s*[0-9]){7})\]\s+(.{1,600})$/.exec(line.trim());
         if (!match) throw new Error('Invalid expression data');
         const [smile, frown, lift, worry, joy, wide, sad, blink] = match[1].split(',').map(n => Number(n) / 9);
         const words = match[2];

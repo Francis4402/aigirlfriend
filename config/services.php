@@ -18,6 +18,10 @@ return [
         'key' => env('POSTMARK_API_KEY'),
     ],
 
+    'yuna' => [
+        'port' => (int) env('YUNA_AI_PORT', 8765),
+    ],
+
     'resend' => [
         'key' => env('RESEND_API_KEY'),
     ],
