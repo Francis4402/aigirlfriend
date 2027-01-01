@@ -6,14 +6,27 @@ import type { Motion } from './avatar';
 export type Turn = { role: 'user' | 'assistant'; text: string };
 export type ReplyEvent = { type: 'user'; text: string } | ({ type: 'phrase' } & Phrase) | { type: 'done' | 'error' };
 
-async function* streamReply(input: { text: string } | { audio: string }, history: Turn[], signal: AbortSignal) {
-    const response = await fetch('/conversation', {
+const pcServer = 'http://127.0.0.1:8765';
+
+export async function checkPc(signal: AbortSignal) {
+    const response = await fetch(pcServer + '/ready', {
+        credentials: 'omit', redirect: 'error', cache: 'no-store', signal,
+    });
+    if (!response.ok) throw new Error('Local AI unavailable');
+    const info = await response.json();
+    if (info.service !== 'yuna' || info.version !== 1) throw new Error('Unsupported local AI');
+}
+
+async function* streamReply(input: { text: string } | { audio: string }, history: Turn[], signal: AbortSignal, onPc = false) {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json' };
+    if (!onPc) {
+        headers['X-XSRF-TOKEN'] = decodeURIComponent(document.cookie.match(/XSRF-TOKEN=([^;]+)/)?.[1] ?? '');
+    }
+    const response = await fetch(onPc ? pcServer + '/turn' : '/conversation', {
         method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-            'X-XSRF-TOKEN': decodeURIComponent(document.cookie.match(/XSRF-TOKEN=([^;]+)/)?.[1] ?? ''),
-        },
+        headers,
+        credentials: onPc ? 'omit' : 'same-origin',
+        redirect: 'error',
         body: JSON.stringify({ ...input, history, sound: true }),
         signal,
     });
@@ -36,7 +49,7 @@ async function* streamReply(input: { text: string } | { audio: string }, history
     }
 }
 
-export function useConversation(reply: typeof streamReply = streamReply) {
+export function useConversation(reply: typeof streamReply = streamReply, onPc = false) {
     const [state, setState] = useState<Motion['state']>('idle');
     const [voice, setVoice] = useState(false);
     const [muted, setMuted] = useState(false);
@@ -113,7 +126,7 @@ export function useConversation(reply: typeof streamReply = streamReply) {
         let heard = false;
         let received = false;
         try {
-            for await (const event of reply(input, history.current, controller.signal)) {
+            for await (const event of reply(input, history.current, controller.signal, onPc)) {
                 if (controller.signal.aborted) return;
                 if (event.type === 'user') {
                     heard = true;
@@ -154,7 +167,7 @@ export function useConversation(reply: typeof streamReply = streamReply) {
         } catch {
             if (controller.signal.aborted) return;
             release();
-            setError('Yuna couldn’t reply. Please try again.');
+            setError(onPc ? 'Check that npm run companion is running, then try again.' : 'Yuna couldn’t reply. Please try again.');
         }
     }
 

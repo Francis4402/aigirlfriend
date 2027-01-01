@@ -1,20 +1,21 @@
 import { Head } from '@inertiajs/react';
 import {
     ArrowUp, Check, Maximize2, MessageCircle, Mic, Minimize2, RotateCcw,
-    Square, Volume2, VolumeX, FolderOpen, Cpu,
+    Square, Volume2, VolumeX, FolderOpen, Cpu, Monitor,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useConversation } from '../companion/conversation';
-import { modelFiles, pickModel, rememberModel, savedModel, type ModelHandle } from '../companion/model-picker';
+import { checkPc, useConversation } from '../companion/conversation';
+import { modelFiles, pcPreference, pickModel, rememberModel, savedModel, type ModelHandle } from '../companion/model-picker';
 import type { loadBrowserModel, VoiceStatus } from '../companion/browser-model';
 
 export default function Welcome({ browserMode = false }: { browserMode?: boolean }) {
     const [model, setModel] = useState<Awaited<ReturnType<typeof loadBrowserModel>> | null>(null);
+    const [onPc, setOnPc] = useState(false);
     const [progress, setProgress] = useState('');
     const [reconnect, setReconnect] = useState<ModelHandle | null>(null);
     const [voiceStatus, setVoiceStatus] = useState<VoiceStatus>({ state: 'ready', message: '' });
     const [modelError, setModelError] = useState('');
-    const chat = useConversation(model?.reply);
+    const chat = useConversation(model?.reply, onPc);
     const picker = useRef<HTMLInputElement>(null);
     const canvas = useRef<HTMLCanvasElement>(null);
     const [draft, setDraft] = useState('');
@@ -23,10 +24,26 @@ export default function Welcome({ browserMode = false }: { browserMode?: boolean
     const [fullscreen, setFullscreen] = useState(false);
     const busy = chat.state === 'speaking' || chat.state === 'thinking';
     const listening = chat.state === 'listening';
-    const status = { idle: 'Online', listening: 'Listening…', thinking: 'Thinking…', speaking: 'Speaking…' };
-    const needsModel = browserMode && !model;
+    const status = { idle: onPc ? 'On this PC' : 'Online', listening: 'Listening…', thinking: 'Thinking…', speaking: 'Speaking…' };
+    const needsModel = browserMode && !model && !onPc;
 
     useEffect(() => () => model?.dispose(), [model]);
+
+    const connectPc = useCallback(async (signal = AbortSignal.timeout(30000)) => {
+        setModelError('');
+        setProgress('Connecting to this PC…');
+        try {
+            await checkPc(signal);
+            if (signal.aborted) return;
+            setOnPc(true);
+            setVoiceStatus({ state: 'ready', message: '' });
+            pcPreference(true);
+        } catch {
+            setModelError('Start npm run companion on this PC and allow local network access, then try again.');
+        } finally {
+            setProgress('');
+        }
+    }, []);
 
     const choose = useCallback(async (selection: File[] | ModelHandle) => {
         setModelError('');
@@ -36,6 +53,7 @@ export default function Welcome({ browserMode = false }: { browserMode?: boolean
             const { loadBrowserModel } = await import('../companion/browser-model');
             setModel(await loadBrowserModel(files, setProgress, setVoiceStatus));
             setReconnect(null);
+            pcPreference(false);
             void rememberModel(Array.isArray(selection) ? null : selection).catch(() => {});
         } catch (error) {
             setModelError(error instanceof DOMException && error.name === 'NotFoundError'
@@ -48,21 +66,25 @@ export default function Welcome({ browserMode = false }: { browserMode?: boolean
 
     useEffect(() => {
         if (!browserMode) return;
-        let cancelled = false;
+        const controller = new AbortController();
+        if (pcPreference()) {
+            void connectPc(AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]));
+            return () => controller.abort();
+        }
         setProgress('Checking for a saved model…');
         void savedModel().then(async handle => {
             const allowed = handle && await handle.queryPermission() === 'granted';
-            if (cancelled) return;
+            if (controller.signal.aborted) return;
             if (handle && allowed) void choose(handle);
             else {
                 setReconnect(handle ?? null);
                 setProgress('');
             }
         }).catch(() => {
-            if (!cancelled) setProgress('');
+            if (!controller.signal.aborted) setProgress('');
         });
-        return () => { cancelled = true; };
-    }, [browserMode, choose]);
+        return () => controller.abort();
+    }, [browserMode, choose, connectPc]);
 
     async function openModel(folder: boolean) {
         try {
@@ -124,10 +146,12 @@ export default function Welcome({ browserMode = false }: { browserMode?: boolean
                     </div>
                 </div>
                 <nav aria-label="Conversation controls">
-                    {model && <button className="glass icon" title="Change model" aria-label="Change model" onClick={() => {
+                    {(model || onPc) && <button className="glass icon" title="Change model" aria-label="Change model" onClick={() => {
                         chat.clear();
                         chat.mode(false);
-                        void rememberModel(null).catch(() => {});
+                        if (model) void rememberModel(null).catch(() => {});
+                        pcPreference(false);
+                        setOnPc(false);
                         setModel(null);
                     }}><Cpu /></button>}
                     <button className="glass icon" aria-label={chat.muted ? 'Unmute Yuna' : 'Mute Yuna'}
@@ -160,14 +184,17 @@ export default function Welcome({ browserMode = false }: { browserMode?: boolean
                             </button>
                         )}
                         <div className="model-actions">
-                            <button disabled={!!progress} className="voice-action" onClick={() => void openModel(false)}>
+                            <button disabled={!!progress} className="voice-action" onClick={() => void connectPc()}>
+                                <Monitor />Use this PC
+                            </button>
+                            <button disabled={!!progress} className="glass" onClick={() => void openModel(false)}>
                                 <Cpu />Choose GGUF
                             </button>
                             <button disabled={!!progress} className="glass" onClick={() => void openModel(true)}>
                                 <FolderOpen />Model folder
                             </button>
                         </div>
-                        <p role="status">{progress || 'Runs on this device. Choose a folder with the voice files to skip downloads.'}</p>
+                        <p role="status">{progress || 'Run npm run companion for faster replies, or select a model to use your browser.'}</p>
                         {modelError && <p role="alert">{modelError}</p>}
                     </div>
                 ) : (<>

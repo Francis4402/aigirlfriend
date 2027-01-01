@@ -176,7 +176,7 @@ nav { gap: 10px; }
 }
 .model-picker { width: 100%; text-align: center; }
 .reconnect { max-width: 100%; padding: 10px 16px; margin-bottom: 10px; overflow-wrap: anywhere; }
-.model-actions { display: flex; justify-content: center; gap: 10px; }
+.model-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
 .model-actions button { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 0 16px; min-height: 48px; font-weight: 600; font-size: 15px; }
 .model-actions .voice-action { flex: initial; }
 .model-actions button:disabled { opacity: .55; cursor: wait; }

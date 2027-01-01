@@ -53,3 +53,14 @@ async function modelStore(handle?: ModelHandle | null): Promise<ModelHandle | un
 export const savedModel = () => modelStore();
 export const rememberModel = (handle: ModelHandle | null) => modelStore(handle);
 export type { ModelHandle };
+
+// A blocked storage preference should never prevent a manual connection.
+export function pcPreference(usePc?: boolean) {
+    try {
+        if (usePc === true) localStorage.setItem('yuna-use-pc', 'yes');
+        if (usePc === false) localStorage.removeItem('yuna-use-pc');
+        return localStorage.getItem('yuna-use-pc') === 'yes';
+    } catch {
+        return false;
+    }
+}

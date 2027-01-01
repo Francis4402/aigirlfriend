@@ -29,6 +29,8 @@ const speech = new sherpa.OfflineRecognizer({
 });
 const speak = createVoice(path);
 const chat = await createChat();
+const previewOrigin = 'https://yuna-rat-preview.onrender.com';
+const localModels = !process.env.AI_CHAT_BASE_URL && !process.env.AI_CHAT_ADAPTER;
 
 async function transcribe(encoded) {
     const bytes = Buffer.from(encoded, 'base64');
@@ -72,6 +74,29 @@ async function reply(input, send, signal) {
 
 let queue = Promise.resolve();
 const server = createServer(async (request, response) => {
+    const { origin, host } = request.headers;
+    const preview = origin === previewOrigin;
+    response.setHeader('Cache-Control', 'no-store');
+    response.setHeader('Vary', 'Origin');
+    if ((host !== '127.0.0.1:8765' && host !== 'localhost:8765') || (origin && !preview)) {
+        return response.writeHead(403).end();
+    }
+    if (preview) {
+        response.setHeader('Access-Control-Allow-Origin', previewOrigin);
+        if (!localModels) return response.writeHead(403).end();
+        if (request.method === 'OPTIONS' && request.url === '/turn') {
+            response.setHeader('Access-Control-Allow-Methods', 'POST');
+            response.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+            response.setHeader('Access-Control-Max-Age', '600');
+            if (request.headers['access-control-request-private-network'] === 'true') {
+                response.setHeader('Access-Control-Allow-Private-Network', 'true');
+            }
+            return response.writeHead(204).end();
+        }
+        if (request.method === 'GET' && request.url === '/ready') {
+            return response.writeHead(200, { 'Content-Type': 'application/json' }).end('{"service":"yuna","version":1}');
+        }
+    }
     if (request.method !== 'POST' || request.url !== '/turn' || request.headers['content-type'] !== 'application/json') {
         response.writeHead(404).end();
         return;
@@ -91,6 +116,7 @@ const server = createServer(async (request, response) => {
             chunks.push(chunk);
         }
         const input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        if (preview && !validTurn(input)) return response.writeHead(422).end();
         const task = queue.then(() => reply(input, send, controller.signal));
         queue = task.catch(() => {});
         await task;
@@ -104,4 +130,16 @@ const server = createServer(async (request, response) => {
         response.end();
     }
 });
+
+// The hosted page talks directly to this server, bypassing Laravel validation.
+function validTurn(input) {
+    const validText = value => typeof value === 'string' && value.trim() && value.length <= 600;
+    if (!input || typeof input.sound !== 'boolean' || !Array.isArray(input.history) || input.history.length > 10) return false;
+    if (!input.history.every(turn => turn && ['user', 'assistant'].includes(turn.role) && validText(turn.text))) return false;
+    if (input.audio === undefined) return validText(input.text);
+    if (input.text !== undefined || typeof input.audio !== 'string' || !input.audio || input.audio.length > 1280000) return false;
+    const samples = Buffer.from(input.audio, 'base64');
+    return samples.length % 2 === 0 && samples.toString('base64') === input.audio;
+}
+
 server.listen(8765, '127.0.0.1', () => console.log('Yuna is ready on port 8765.'));
