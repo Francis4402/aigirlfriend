@@ -1,9 +1,11 @@
 import { createServer } from 'node:http';
+import { once } from 'node:events';
 import { statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createChat } from './chat.mjs';
 import { createVoice } from './voice.mjs';
 import { recognizedSpeech, spokenWords } from './persona.mjs';
+import { previewOrigin } from './preview.mjs';
 import sherpa from 'sherpa-onnx-node';
 
 const path = file => fileURLToPath(new URL('../storage/app/ai/' + file, import.meta.url));
@@ -15,22 +17,25 @@ for (const file of required) {
     }
 }
 
-const speech = new sherpa.OfflineRecognizer({
-    modelConfig: {
-        whisper: {
-            encoder: path('tiny.en-encoder.int8.onnx'),
-            decoder: path('tiny.en-decoder.int8.onnx'),
-            language: 'en',
-            task: 'transcribe',
-        },
-        tokens: path('tiny.en-tokens.txt'),
-        numThreads: 3,
-    },
-});
-const speak = createVoice(path);
-const chat = await createChat();
-const previewOrigin = 'https://yuna-rat-preview.onrender.com';
+let speech, speak, chat;
 const localModels = !process.env.AI_CHAT_BASE_URL && !process.env.AI_CHAT_ADAPTER;
+
+async function loadModels() {
+    speech = new sherpa.OfflineRecognizer({
+        modelConfig: {
+            whisper: {
+                encoder: path('tiny.en-encoder.int8.onnx'),
+                decoder: path('tiny.en-decoder.int8.onnx'),
+                language: 'en',
+                task: 'transcribe',
+            },
+            tokens: path('tiny.en-tokens.txt'),
+            numThreads: 3,
+        },
+    });
+    speak = createVoice(path);
+    chat = await createChat();
+}
 
 async function transcribe(encoded) {
     const bytes = Buffer.from(encoded, 'base64');
@@ -94,13 +99,15 @@ const server = createServer(async (request, response) => {
             return response.writeHead(204).end();
         }
         if (request.method === 'GET' && request.url === '/ready') {
-            return response.writeHead(200, { 'Content-Type': 'application/json' }).end('{"service":"yuna","version":1}');
+            return response.writeHead(chat ? 200 : 503, { 'Content-Type': 'application/json' })
+                .end('{"service":"yuna","version":1}');
         }
     }
     if (request.method !== 'POST' || request.url !== '/turn' || request.headers['content-type'] !== 'application/json') {
         response.writeHead(404).end();
         return;
     }
+    if (!chat) return response.writeHead(503).end();
     const controller = new AbortController();
     response.on('close', () => controller.abort());
     response.setHeader('Content-Type', 'application/x-ndjson');
@@ -142,4 +149,13 @@ function validTurn(input) {
     return samples.length % 2 === 0 && samples.toString('base64') === input.audio;
 }
 
-server.listen(8765, '127.0.0.1', () => console.log('Yuna is ready on port 8765.'));
+// Reserve the port before loading the models so another launch can wait for us.
+server.listen(8765, '127.0.0.1');
+await once(server, 'listening');
+try {
+    await loadModels();
+    console.log('Yuna is ready on port 8765.');
+} catch (error) {
+    server.close();
+    throw error;
+}

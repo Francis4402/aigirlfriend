@@ -21,8 +21,8 @@ The model command verifies or downloads the default Qwen, Kokoro and Whisper fil
 
 ## Each session
 
-1. In the project folder, run `npm run companion` and leave the terminal open. If `npm start` already has Yuna running on port 8765, use that server.
-2. Open the [preview](https://yuna-rat-preview.onrender.com/). If the browser already loaded a GGUF, select **Change model** in the top bar. Choose **Use this PC** and allow local network access when prompted.
-3. **On this PC** confirms the connection. The browser remembers your choice. For voice, select **Voice** and **Start talking**, then allow microphone access.
+1. Double-click **Launch Yuna.cmd** in the project folder. It starts the local server and opens the preview in your default browser when the models are ready. If a server is already running, the launcher uses it and closes its own window.
+2. Keep the server window open. Allow local network access if prompted. **On this PC** confirms the connection.
+3. For voice, select **Voice** and **Start talking**, then allow microphone access.
 
-If the connection fails, check the terminal for “Yuna is ready on port 8765” and the preview’s site permissions. **Choose GGUF** and **Model folder** run the models in the browser instead. Stop the local server with Ctrl+C.
+To launch manually, run `npm run companion` and open the [preview](https://yuna-rat-preview.onrender.com/?pc=1). If the connection fails, check the terminal for “Yuna is ready on port 8765” and the preview’s site permissions. **Choose GGUF** and **Model folder** run the models in the browser instead. Stop the local server with Ctrl+C or close its window.

@@ -67,7 +67,7 @@ export default function Welcome({ browserMode = false }: { browserMode?: boolean
     useEffect(() => {
         if (!browserMode) return;
         const controller = new AbortController();
-        if (pcPreference()) {
+        if (new URLSearchParams(location.search).get('pc') === '1' || pcPreference()) {
             void connectPc(AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]));
             return () => controller.abort();
         }
