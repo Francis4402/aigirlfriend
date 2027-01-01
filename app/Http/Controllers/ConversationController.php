@@ -30,7 +30,7 @@ class ConversationController extends Controller
                 $response = Http::connectTimeout(2)
                     ->timeout(90)
                     ->withOptions(['stream' => true, 'read_timeout' => 90])
-                    ->post('http://127.0.0.1:'.config('services.yuna.port').'/turn', $input)
+                    ->post('http://127.0.0.1:8765/turn', $input)
                     ->throw();
 
                 $body = $response->toPsrResponse()->getBody();

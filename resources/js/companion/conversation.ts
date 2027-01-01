@@ -3,8 +3,8 @@ import { Playback, type Phrase } from './audio';
 import { listen } from './microphone';
 import type { Motion } from './avatar';
 
-type Turn = { role: 'user' | 'assistant'; text: string };
-type Event = { type: 'user'; text: string } | ({ type: 'phrase' } & Phrase) | { type: 'done' | 'error' };
+export type Turn = { role: 'user' | 'assistant'; text: string };
+export type ReplyEvent = { type: 'user'; text: string } | ({ type: 'phrase' } & Phrase) | { type: 'done' | 'error' };
 
 async function* streamReply(input: { text: string } | { audio: string }, history: Turn[], signal: AbortSignal) {
     const response = await fetch('/conversation', {
@@ -28,7 +28,7 @@ async function* streamReply(input: { text: string } | { audio: string }, history
             const lines = pending.split('\n');
             pending = lines.pop()!;
             for (const line of lines) {
-                if (line) yield JSON.parse(line) as Event;
+                if (line) yield JSON.parse(line) as ReplyEvent;
             }
         }
     } finally {
@@ -36,7 +36,7 @@ async function* streamReply(input: { text: string } | { audio: string }, history
     }
 }
 
-export function useConversation() {
+export function useConversation(reply: typeof streamReply = streamReply) {
     const [state, setState] = useState<Motion['state']>('idle');
     const [voice, setVoice] = useState(false);
     const [muted, setMuted] = useState(false);
@@ -113,7 +113,7 @@ export function useConversation() {
         let heard = false;
         let received = false;
         try {
-            for await (const event of streamReply(input, history.current, controller.signal)) {
+            for await (const event of reply(input, history.current, controller.signal)) {
                 if (controller.signal.aborted) return;
                 if (event.type === 'user') {
                     heard = true;

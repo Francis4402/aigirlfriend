@@ -167,3 +167,14 @@ nav { gap: 10px; }
     .composer, .voice-bar { min-height: 52px; padding: 3px; }
     .room::after { background: linear-gradient(0deg, #190f22e6, transparent 55%); }
 }
+.model-picker { width: 100%; text-align: center; }
+.model-actions { display: flex; justify-content: center; gap: 10px; }
+.model-actions button { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 0 16px; min-height: 48px; font-weight: 600; font-size: 15px; }
+.model-actions .voice-action { flex: initial; }
+.model-actions button:disabled { opacity: .55; cursor: wait; }
+.model-picker p { font-size: 14px; line-height: 1.4; margin: 12px auto 0; text-wrap: balance; overflow-wrap: anywhere; text-shadow: 0 2px 6px #1c0d21; }
+.model-picker p[role=alert] { color: #ffdbd3; }
+@media (max-width: 420px) {
+    .model-actions button { padding: 0 12px; font-size: 14px; }
+    .model-actions svg { width: 17px; height: 17px; }
+}

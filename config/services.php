@@ -19,7 +19,7 @@ return [
     ],
 
     'yuna' => [
-        'port' => (int) env('YUNA_AI_PORT', 8765),
+        'browser_mode' => (bool) env('YUNA_BROWSER_MODE', false),
     ],
 
     'resend' => [

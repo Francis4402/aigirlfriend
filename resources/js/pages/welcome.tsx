@@ -1,13 +1,18 @@
 import { Head } from '@inertiajs/react';
 import {
     ArrowUp, Check, Maximize2, MessageCircle, Mic, Minimize2, RotateCcw,
-    Square, Volume2, VolumeX,
+    Square, Volume2, VolumeX, FolderOpen, Cpu,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useConversation } from '../companion/conversation';
+import type { loadBrowserModel } from '../companion/browser-model';
 
-export default function Welcome() {
-    const chat = useConversation();
+export default function Welcome({ browserMode = false }: { browserMode?: boolean }) {
+    const [model, setModel] = useState<Awaited<ReturnType<typeof loadBrowserModel>> | null>(null);
+    const [progress, setProgress] = useState('');
+    const [modelError, setModelError] = useState('');
+    const chat = useConversation(model?.reply);
+    const picker = useRef<HTMLInputElement>(null);
     const canvas = useRef<HTMLCanvasElement>(null);
     const [draft, setDraft] = useState('');
     const [loaded, setLoaded] = useState(false);
@@ -16,6 +21,23 @@ export default function Welcome() {
     const busy = chat.state === 'speaking' || chat.state === 'thinking';
     const listening = chat.state === 'listening';
     const status = { idle: 'Online', listening: 'Listening…', thinking: 'Thinking…', speaking: 'Speaking…' };
+    const needsModel = browserMode && !model;
+
+    useEffect(() => () => model?.dispose(), [model]);
+
+    async function choose(files: File[]) {
+        if (!files.length || progress) return;
+        setModelError('');
+        setProgress('Starting local AI…');
+        try {
+            const { loadBrowserModel } = await import('../companion/browser-model');
+            setModel(await loadBrowserModel(files, setProgress));
+        } catch (error) {
+            setModelError(error instanceof Error ? error.message : 'Could not load the model.');
+        } finally {
+            setProgress('');
+        }
+    }
 
     useEffect(() => {
         let disposed = false;
@@ -47,11 +69,15 @@ export default function Welcome() {
                     <div>
                         <h1>Yuna</h1>
                         <span className="presence" role="status">
-                            <i />{failed ? 'Voice only' : loaded ? status[chat.state] : 'Loading…'}
+                            <i />{failed ? 'Voice only' : !loaded ? 'Loading…' : needsModel ? 'Choose a model' : status[chat.state]}
                         </span>
                     </div>
                 </div>
                 <nav aria-label="Conversation controls">
+                    {model && <button className="glass icon" title="Change model" aria-label="Change model" onClick={() => {
+                        chat.clear();
+                        setModel(null);
+                    }}><Cpu /></button>}
                     <button className="glass icon" aria-label={chat.muted ? 'Unmute Yuna' : 'Mute Yuna'}
                         title={chat.muted ? 'Unmute Yuna' : 'Mute Yuna'} onClick={chat.toggleMute}>
                         {chat.muted ? <VolumeX /> : <Volume2 />}
@@ -69,6 +95,29 @@ export default function Welcome() {
                 </nav>
             </header>
             <section className="controls" aria-label="Talk to Yuna">
+                {needsModel ? (
+                    <div className="model-picker">
+                        <input ref={picker} type="file" hidden multiple onChange={event => {
+                            const files = Array.from(event.target.files ?? []);
+                            event.target.value = '';
+                            void choose(files);
+                        }} />
+                        <div className="model-actions">
+                            <button disabled={!!progress} className="voice-action" onClick={() => {
+                                picker.current!.removeAttribute('webkitdirectory');
+                                picker.current!.accept = '.gguf';
+                                picker.current!.click();
+                            }}><Cpu />Choose GGUF</button>
+                            <button disabled={!!progress} className="glass" onClick={() => {
+                                picker.current!.setAttribute('webkitdirectory', '');
+                                picker.current!.accept = '';
+                                picker.current!.click();
+                            }}><FolderOpen />Model folder</button>
+                        </div>
+                        <p role="status">{progress || 'Runs on this device. Choose a folder with the voice files to skip downloads.'}</p>
+                        {modelError && <p role="alert">{modelError}</p>}
+                    </div>
+                ) : (<>
                 {chat.error && <div className="error" role="alert">{chat.error}</div>}
                 {chat.subtitle && <p className="subtitle" aria-live="polite">{chat.subtitle}</p>}
                 <div className="modes glass" aria-label="Chat mode" role="group">
@@ -103,6 +152,7 @@ export default function Welcome() {
                         )}
                     </form>
                 )}
+                </>)}
             </section>
         </main>
     );

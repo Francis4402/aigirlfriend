@@ -99,7 +99,7 @@ export async function mountAvatar(canvas: HTMLCanvasElement, motion: Motion) {
     loader.register((parser) => new VRMLoaderPlugin(parser));
     // pixiv Inc. (2022), VRM1_Constraint_Twist_Sample, VRM Public License 1.0.
     // This copy uses smaller textures and separate eye, brow and lip controls.
-    const gltf = await loader.loadAsync('/yuna.vrm');
+    const gltf = await loader.loadAsync('/yuna.vrm?v=2');
     const vrm = gltf.userData.vrm as VRM;
     if (!canvas.isConnected) {
         VRMUtils.deepDispose(vrm.scene);
