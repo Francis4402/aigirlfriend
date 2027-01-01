@@ -54,6 +54,7 @@ export async function createRecognizer(encoder: Blob, decoder: Blob, tokens: Blo
     return async (audio: string) => {
         const bytes = Uint8Array.from(atob(audio), c => c.charCodeAt(0));
         const samples = new Int16Array(bytes.buffer);
+        if (!samples.some(sample => Math.abs(sample) > 240)) return '';
         const cross = await encode.run({ mel: spectrogram(samples) });
         const shape = [4, 1, 448, 384];
         let keys = new Tensor('float32', new Float32Array(4 * 448 * 384), shape);
@@ -61,6 +62,8 @@ export async function createRecognizer(encoder: Blob, decoder: Blob, tokens: Blo
         let ids = [50257n, 50362n];
         let offset = 0;
         let text = '';
+        let noSpeech = 0;
+        let logProbability = 0;
         for (let step = 0; step < 128; step++) {
             const out = await decode.run({
                 tokens: new Tensor('int64', BigInt64Array.from(ids), [1, ids.length]),
@@ -72,11 +75,24 @@ export async function createRecognizer(encoder: Blob, decoder: Blob, tokens: Blo
             });
             const scores = out.logits!.data as Float32Array;
             const start = scores.length - 51864;
+            // Whisper's first distribution (at the start token) includes the
+            // no-speech token. The last distribution predicts the next word.
+            if (step === 0) {
+                let total = 0;
+                for (let i = 0; i < start; i++) total += Math.exp(scores[i]! - scores[50361]!);
+                noSpeech = 1 / total;
+            }
             let best = 50256;
             for (let i = 0; i < 50256; i++) {
                 if (scores[start + i]! > scores[start + best]!) best = i;
             }
-            if (best === 50256) break;
+            let total = 0;
+            for (let i = 0; i <= 50256; i++) total += Math.exp(scores[start + i]! - scores[start + best]!);
+            logProbability -= Math.log(total);
+            if (best === 50256) {
+                if (noSpeech > 0.6 && logProbability / (step + 1) < -1) return '';
+                break;
+            }
             text += atob(words[best]!);
             offset += ids.length;
             ids = [BigInt(best)];

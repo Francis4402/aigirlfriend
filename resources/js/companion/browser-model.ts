@@ -1,6 +1,6 @@
 import { Wllama } from '@wllama/wllama';
 import wasm from '@wllama/wllama/esm/wasm/wllama.wasm?url';
-import { persona } from '../../../assistant/persona.mjs';
+import { dialogueGrammar, persona, recognizedSpeech, spokenWords } from '../../../assistant/persona.mjs';
 import type { Phrase } from './audio';
 import type { Turn, ReplyEvent } from './conversation';
 
@@ -173,7 +173,7 @@ export async function loadBrowserModel(
             });
             await recognition;
             signal.throwIfAborted();
-            text = await run<string>('transcribe', { audio: input.audio });
+            text = recognizedSpeech(await run<string>('transcribe', { audio: input.audio }));
         } else {
             text = input.text;
         }
@@ -186,7 +186,8 @@ export async function loadBrowserModel(
                     ...history.map(turn => ({ role: turn.role, content: turn.text })),
                     { role: 'user', content: text },
                 ],
-                max_tokens: 96,
+                grammar: dialogueGrammar,
+                max_tokens: 72,
                 cache_prompt: true,
                 stream: true,
                 temperature: 0.78,
@@ -200,7 +201,8 @@ export async function loadBrowserModel(
                 const weights = match?.[1]?.split(',').map(n => Number(n) / 9) ?? [];
                 const [smile = 0, frown = 0, lift = 0, worry = 0, joy = 0, wide = 0, sad = 0, blink = 0] = weights;
                 const face = { smile, frown, lift, worry, joy, wide, sad, blink };
-                const words = match?.[2] ?? line.trim();
+                const words = spokenWords(match?.[2] ?? line);
+                if (!/[\p{L}\p{N}]/u.test(words)) return;
                 const sound = voiceReady
                     ? await run<Pick<Phrase, 'pcm' | 'sampleRate'>>('speak', { text: words, face })
                     : {};
@@ -218,12 +220,18 @@ export async function loadBrowserModel(
                 pending = lines.pop()!;
                 for (const line of lines) {
                     if (line.trim() && count < 2) {
-                        yield await speak(line);
-                        count++;
+                        const phrase = await speak(line);
+                        if (phrase) {
+                            yield phrase;
+                            count++;
+                        }
                     }
                 }
             }
-            if (pending.trim() && count < 2 && !pending.includes('<think>')) yield await speak(pending);
+            if (pending.trim() && count < 2 && !pending.includes('<think>')) {
+                const phrase = await speak(pending);
+                if (phrase) yield phrase;
+            }
         }
         yield { type: 'done' };
     }

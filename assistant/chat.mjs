@@ -1,5 +1,5 @@
 import { existsSync, readdirSync } from 'node:fs';
-import { persona } from './persona.mjs';
+import { dialogueGrammar, persona } from './persona.mjs';
 import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -25,10 +25,7 @@ async function localChat() {
     const model = await llama.loadModel({ modelPath });
     const context = await model.createContext({ contextSize: 4096, threads: 6 });
     const sequence = context.getSequence();
-    const grammar = await llama.createGrammar({
-        grammar: String.raw`root ::= phrase ("\n" phrase)?
-phrase ::= "[" [0-9] ("," [0-9]){7} "] " [a-zA-Z0-9' ,:;\-] ([a-zA-Z0-9' ,:;\-] | [0-9] "." [0-9]){1,199} [.!?]`,
-    });
+    const grammar = await llama.createGrammar({ grammar: dialogueGrammar });
     return async ({ messages, signal, onText }) => {
         const session = new LlamaChatSession({ contextSequence: sequence, systemPrompt: persona });
         const history = session.getChatHistory();

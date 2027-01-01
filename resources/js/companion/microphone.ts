@@ -35,7 +35,7 @@ class EchoGuard {
         this.update(this.playback, reference);
         this.peak = Math.max(rms(reference), this.peak * 0.93);
         if (this.peak < 0.002 || level < 0.008) return false;
-        if (level < this.peak * 0.065) return true;
+        if (level < this.peak * 0.12) return true;
 
         let micPower = 0;
         for (const sample of this.mic) micPower += sample * sample;
@@ -49,7 +49,7 @@ class EchoGuard {
                 cross += sample * this.mic[j]!;
                 power += sample * sample;
             }
-            if (power > 1e-7 && cross * cross > 0.64 * micPower * power) return true;
+            if (power > 1e-7 && cross * cross > 0.42 * micPower * power) return true;
         }
         return false;
     }
@@ -88,13 +88,13 @@ export async function listen(
     });
     const guard = new EchoGuard();
     let frames: Float32Array[] = [];
-    const recent = new Array<boolean>(8).fill(false);
+    const recent = new Array<boolean>(10).fill(false);
     let speaking = false;
     let quiet = 0;
     let noise = 0.003;
 
     function finish() {
-        if (!frames.length) return;
+        if (!speaking) return;
         const utterance = frames;
         frames = [];
         speaking = false;
@@ -107,7 +107,7 @@ export async function listen(
         const { mic, reference } = data;
         const level = rms(mic);
         const echo = guard.isEcho(mic, reference, level);
-        const audible = !echo && level > Math.max(0.009, noise * 2.8);
+        const audible = !echo && level > Math.max(0.012, noise * 3);
         if (!speaking && !audible && !echo) noise = noise * 0.96 + level * 0.04;
         frames.push(echo ? new Float32Array(frameSize) : mic);
         if (!speaking) {
@@ -116,7 +116,7 @@ export async function listen(
             // threshold. Keep a short history instead of restarting the timer.
             recent.shift();
             recent.push(audible);
-            if (recent.filter(Boolean).length < 4) return;
+            if (recent.filter(Boolean).length < 6) return;
             speaking = true;
             onSpeech();
         }

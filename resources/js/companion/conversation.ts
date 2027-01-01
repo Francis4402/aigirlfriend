@@ -123,13 +123,14 @@ export function useConversation(reply: typeof streamReply = streamReply) {
                     const start = () => {
                         if (controller.signal.aborted) return;
                         motion.face = event.face;
-                        motion.audio = output.analyser;
+                        motion.audio = event.pcm ? output.analyser : null;
                         setSubtitle(event.text);
                         phase('speaking');
                     };
                     playing.push(output.play(event, start, () => {
                         if (controller.signal.aborted) return;
                         append({ role: 'assistant', text: event.text });
+                        motion.audio = null;
                         setSubtitle('');
                     }));
                 } else if (event.type === 'error') {
@@ -199,7 +200,6 @@ export function useConversation(reply: typeof streamReply = streamReply) {
         release();
         setError('');
         setVoice(useVoice);
-        if (useVoice) void startListening();
     }
 
     function toggleMute() {

@@ -9,7 +9,7 @@ env.wasm.wasmPaths = {
     wasm: new URL(wasm, self.location.href).href,
     mjs: new URL(moduleUrl, self.location.href).href,
 };
-env.wasm.numThreads = 1;
+env.wasm.numThreads = self.crossOriginIsolated && navigator.hardwareConcurrency >= 6 ? 2 : 1;
 
 async function createVoice(model: Blob, tokens: Blob, voices: Blob) {
     const [session, tokenText, styles] = await Promise.all([
@@ -54,11 +54,9 @@ self.onmessage = async ({ data }: MessageEvent<Command>) => {
         if (data.action === 'recognizer') transcribe = await createRecognizer(data.encoder, data.decoder, data.tokens);
         if (data.action === 'speak') {
             const { samples, sampleRate } = await speak(data.text, data.face);
-            let binary = '';
-            for (let i = 0; i < samples.length; i += 8192) {
-                binary += String.fromCharCode(...samples.subarray(i, i + 8192));
-            }
-            result = { pcm: btoa(binary), sampleRate };
+            const pcm = new Int16Array(samples.buffer, samples.byteOffset, samples.byteLength / 2);
+            self.postMessage({ id, result: { pcm, sampleRate } }, { transfer: [pcm.buffer] });
+            return;
         }
         if (data.action === 'transcribe') result = await transcribe(data.audio);
         self.postMessage({ id, result });

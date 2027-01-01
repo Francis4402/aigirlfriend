@@ -79,7 +79,7 @@ function animate(vrm: VRM) {
             expressions.setValue(name, damp(expressions.getValue(name) ?? 0, target, speed, dt));
         }
         for (const vowel of ['aa', 'ee', 'oh', 'ou', 'ih'] as const) {
-            blend(vowel, shapes?.[vowel] ?? 0, 32);
+            blend(vowel, shapes?.[vowel] ?? 0, 24);
         }
         blend('browConcern', face?.worry ?? 0, 7);
         blend('browSurprise', face?.lift ?? 0, 7);
@@ -118,6 +118,7 @@ export async function mountAvatar(canvas: HTMLCanvasElement, motion: Motion) {
     scene.add(vrm.scene, new THREE.HemisphereLight(0xfff4ff, 0xffd0cb, 1.45), key, rim);
     const update = animate(vrm);
     const eyes = vrm.humanoid.getNormalizedBoneNode('leftEye')!.getWorldPosition(new THREE.Vector3());
+    let needsRender = true;
     function resize() {
         const { clientWidth: width, clientHeight: height } = canvas;
         if (!width || !height) return;
@@ -128,20 +129,35 @@ export async function mountAvatar(canvas: HTMLCanvasElement, motion: Motion) {
         camera.updateProjectionMatrix();
         renderer.setPixelRatio(Math.min(devicePixelRatio, 1.6, Math.sqrt(1800000 / (width * height))));
         renderer.setSize(width, height, false);
+        needsRender = true;
     }
     const observer = new ResizeObserver(resize);
     observer.observe(canvas);
+    const redraw = () => { needsRender = true; };
+    canvas.addEventListener('webglcontextrestored', redraw);
+    document.addEventListener('visibilitychange', redraw);
     resize();
     let lastFrame = 0;
+    let lastMotion = 0;
+    let lastFace: Face | null = null;
     const interval = window.matchMedia('(pointer: coarse)').matches ? 1000 / 30 : 1000 / 60;
     renderer.setAnimationLoop((time) => {
         if (document.hidden || time - lastFrame < interval - 0.5) return;
+        // Once the face has settled, keep the last frame while inference runs.
+        if (motion.face !== lastFace || motion.audio) {
+            lastFace = motion.face;
+            lastMotion = time;
+        }
+        if (!needsRender && time - lastMotion > 1200) return;
+        needsRender = false;
         update(motion, Math.min(0.06, (time - lastFrame) / 1000));
         renderer.render(scene, camera);
         lastFrame = time;
     });
     return () => {
         observer.disconnect();
+        canvas.removeEventListener('webglcontextrestored', redraw);
+        document.removeEventListener('visibilitychange', redraw);
         renderer.setAnimationLoop(null);
         VRMUtils.deepDispose(vrm.scene);
         renderer.dispose();

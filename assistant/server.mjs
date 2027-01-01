@@ -3,6 +3,7 @@ import { statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createChat } from './chat.mjs';
 import { createVoice } from './voice.mjs';
+import { recognizedSpeech, spokenWords } from './persona.mjs';
 import sherpa from 'sherpa-onnx-node';
 
 const path = file => fileURLToPath(new URL('../storage/app/ai/' + file, import.meta.url));
@@ -33,10 +34,11 @@ async function transcribe(encoded) {
     const bytes = Buffer.from(encoded, 'base64');
     const samples = new Float32Array(bytes.length / 2);
     for (let i = 0; i < samples.length; i++) samples[i] = bytes.readInt16LE(i * 2) / 32768;
+    if (!samples.some(sample => Math.abs(sample) > 0.007)) return '';
     const stream = speech.createStream();
     stream.acceptWaveform({ samples, sampleRate: 16000 });
     const result = await speech.decodeAsync(stream);
-    return result.text.trim();
+    return recognizedSpeech(result.text);
 }
 
 async function reply(input, send, signal) {
@@ -49,7 +51,8 @@ async function reply(input, send, signal) {
         const match = /^\[([0-9](?:,\s*[0-9]){7})\]\s+(.{1,600})$/.exec(line.trim());
         if (!match) throw new Error('Invalid expression data');
         const [smile, frown, lift, worry, joy, wide, sad, blink] = match[1].split(',').map(n => Number(n) / 9);
-        const words = match[2];
+        const words = spokenWords(match[2]);
+        if (!words || !/[\p{L}\p{N}]/u.test(words)) return;
         speechQueue = speechQueue.then(async () => {
             if (signal.aborted) return;
             const face = { smile, frown, lift, worry, joy, wide, sad, blink };

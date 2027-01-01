@@ -3,7 +3,7 @@ import type { Face } from './avatar';
 export type Phrase = {
     text: string;
     face: Face;
-    pcm?: string;
+    pcm?: string | Int16Array;
     sampleRate?: number;
 };
 
@@ -22,13 +22,17 @@ export class Playback {
     }
 
     async play(phrase: Phrase, start: () => void, end: () => void) {
-        const bytes = phrase.pcm ? atob(phrase.pcm) : '';
+        const bytes = typeof phrase.pcm === 'string' ? atob(phrase.pcm) : '';
+        const pcm = phrase.pcm instanceof Int16Array ? phrase.pcm : null;
         // Keep silent subtitles in the playback queue so they can be interrupted.
         const rate = phrase.sampleRate ?? 8000;
         const seconds = Math.max(2, phrase.text.split(/\s+/).length / 3);
-        const length = bytes.length ? bytes.length / 2 : Math.ceil(seconds * rate);
+        const length = pcm?.length || bytes.length / 2 || Math.ceil(seconds * rate);
         const buffer = this.context.createBuffer(1, length, rate);
         const samples = buffer.getChannelData(0);
+        if (pcm) {
+            for (let i = 0; i < pcm.length; i++) samples[i] = pcm[i]! / 32768;
+        }
         for (let i = 0; i < bytes.length / 2; i++) {
             const word = bytes.charCodeAt(i * 2) | (bytes.charCodeAt(i * 2 + 1) << 8);
             samples[i] = (word << 16 >> 16) / 32768;
