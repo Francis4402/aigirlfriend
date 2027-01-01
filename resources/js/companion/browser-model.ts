@@ -1,6 +1,7 @@
 import { Wllama } from '@wllama/wllama';
 import wasm from '@wllama/wllama/esm/wasm/wllama.wasm?url';
-import { dialogueGrammar, persona, recognizedSpeech, spokenWords } from '../../../assistant/persona.mjs';
+import { browserGrammar, browserPersona, recognizedSpeech, speechBoundary, spokenWords } from '../../../assistant/persona.mjs';
+import type { Face } from './avatar';
 import type { Phrase } from './audio';
 import type { Turn, ReplyEvent } from './conversation';
 
@@ -158,20 +159,40 @@ export async function loadBrowserModel(
         throw error;
     }
 
+    const system = { role: 'system' as const, content: browserPersona };
+    const completion = {
+        grammar: browserGrammar,
+        cache_prompt: true,
+        chat_template_kwargs: { enable_thinking: false },
+    };
+    // Populate the model's prefix cache while the user opens the microphone.
+    // Only the system prompt is evaluated, and the result never enters the conversation.
+    const warmup = engine.createChatCompletion({
+        ...completion,
+        messages: [system],
+        max_tokens: 1,
+        abortSignal: lifetime.signal,
+    }).catch(() => {});
+
+    function prepareRecognition() {
+        recognition ??= (async () => {
+            const [encoder, decoder, tokens] = await Promise.all([
+                asset('tiny.en-encoder.int8.onnx', speechModels),
+                asset('tiny.en-decoder.int8.onnx', speechModels),
+                asset('tiny.en-tokens.txt', speechModels),
+            ]);
+            await run('recognizer', { encoder, decoder, tokens });
+        })().catch(error => {
+            recognition = undefined;
+            throw error;
+        });
+        return recognition;
+    }
+
     async function* reply(input: { text: string } | { audio: string }, history: Turn[], signal: AbortSignal): AsyncGenerator<ReplyEvent> {
         let text: string;
         if ('audio' in input) {
-            recognition ??= (async () => {
-                await run('recognizer', {
-                    encoder: await asset('tiny.en-encoder.int8.onnx', speechModels),
-                    decoder: await asset('tiny.en-decoder.int8.onnx', speechModels),
-                    tokens: await asset('tiny.en-tokens.txt', speechModels),
-                });
-            })().catch(error => {
-                recognition = undefined;
-                throw error;
-            });
-            await recognition;
+            await prepareRecognition();
             signal.throwIfAborted();
             text = recognizedSpeech(await run<string>('transcribe', { audio: input.audio }));
         } else {
@@ -180,34 +201,37 @@ export async function loadBrowserModel(
         signal.throwIfAborted();
         if (text) {
             yield { type: 'user', text };
+            await warmup;
+            signal.throwIfAborted();
             const result = await engine.createChatCompletion({
+                ...completion,
                 messages: [
-                    { role: 'system', content: persona },
+                    system,
                     ...history.map(turn => ({ role: turn.role, content: turn.text })),
                     { role: 'user', content: text },
                 ],
-                grammar: dialogueGrammar,
                 max_tokens: 72,
-                cache_prompt: true,
                 stream: true,
                 temperature: 0.78,
                 top_p: 0.9,
-                chat_template_kwargs: { enable_thinking: false },
                 abortSignal: signal,
             });
             signal.throwIfAborted();
-            const speak = async (line: string) => {
-                const match = /^\[([0-9](?:,\s*[0-9]){7})\]\s*(.+)$/.exec(line.trim());
-                const weights = match?.[1]?.split(',').map(n => Number(n) / 9) ?? [];
+            let previousFace: Face | undefined;
+            const speak = async (line: string, continues: boolean) => {
+                const match = /^\[([0-9]{8})\]\s*(.+)$/.exec(line.trim());
+                const weights = match?.[1]?.split('').map(n => Number(n) / 9) ?? [];
                 const [smile = 0, frown = 0, lift = 0, worry = 0, joy = 0, wide = 0, sad = 0, blink = 0] = weights;
-                const face = { smile, frown, lift, worry, joy, wide, sad, blink };
+                const continuation = !!previousFace;
+                const face = previousFace ?? { smile, frown, lift, worry, joy, wide, sad, blink };
+                previousFace = continues ? face : undefined;
                 const words = spokenWords(match?.[2] ?? line);
                 if (!/[\p{L}\p{N}]/u.test(words)) return;
                 const sound = voiceReady
                     ? await run<Pick<Phrase, 'pcm' | 'sampleRate'>>('speak', { text: words, face })
                     : {};
                 signal.throwIfAborted();
-                return { type: 'phrase' as const, text: words, face, ...sound };
+                return { type: 'phrase' as const, text: words, face, continuation, ...sound };
             };
             let pending = '';
             let count = 0;
@@ -215,25 +239,32 @@ export async function loadBrowserModel(
                 signal.throwIfAborted();
                 pending += chunk.choices[0]?.delta.content ?? '';
                 pending = pending.replace(/<think>[\s\S]*?<\/think>/g, '');
-                if (!pending.includes('\n') || pending.includes('<think>')) continue;
+                if (pending.includes('<think>')) continue;
                 const lines = pending.split('\n');
                 pending = lines.pop()!;
                 for (const line of lines) {
-                    if (line.trim() && count < 2) {
-                        const phrase = await speak(line);
-                        if (phrase) {
-                            yield phrase;
-                            count++;
-                        }
+                    if (count >= 2) break;
+                    const phrase = await speak(line, false);
+                    if (phrase) yield phrase;
+                    if (line.trim()) count++;
+                }
+                // Start synthesizing the first complete clause while the model
+                // writes the rest. Keep short interjections together for prosody.
+                if (voiceReady && count < 2 && !previousFace && /^\[\d{8}\]/.test(pending)) {
+                    const boundary = speechBoundary.exec(pending);
+                    if (boundary && boundary.index >= 22 && pending.slice(boundary.index).trim()) {
+                        const phrase = await speak(pending.slice(0, boundary.index), true);
+                        pending = pending.slice(boundary.index + boundary[0].length);
+                        if (phrase) yield phrase;
                     }
                 }
             }
             if (pending.trim() && count < 2 && !pending.includes('<think>')) {
-                const phrase = await speak(pending);
+                const phrase = await speak(pending, false);
                 if (phrase) yield phrase;
             }
         }
         yield { type: 'done' };
     }
-    return { reply, dispose, prepareVoice };
+    return { reply, dispose, prepareVoice, prepareRecognition };
 }

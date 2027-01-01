@@ -48,9 +48,12 @@ function spectrogram(samples: Int16Array) {
 
 export async function createRecognizer(encoder: Blob, decoder: Blob, tokens: Blob) {
     const options: InferenceSession.SessionOptions = { executionProviders: ['wasm'] };
-    const encode = await InferenceSession.create(await encoder.arrayBuffer(), options);
-    const decode = await InferenceSession.create(await decoder.arrayBuffer(), options);
-    const words = (await tokens.text()).trim().split('\n').map(line => line.split(' ')[0]!);
+    const [encoderBytes, decoderBytes, vocabulary] = await Promise.all([
+        encoder.arrayBuffer(), decoder.arrayBuffer(), tokens.text(),
+    ]);
+    const encode = await InferenceSession.create(encoderBytes, options);
+    const decode = await InferenceSession.create(decoderBytes, options);
+    const words = vocabulary.trim().split('\n').map(line => line.split(' ')[0]!);
     return async (audio: string) => {
         const bytes = Uint8Array.from(atob(audio), c => c.charCodeAt(0));
         const samples = new Int16Array(bytes.buffer);

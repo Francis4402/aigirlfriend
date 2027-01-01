@@ -121,7 +121,7 @@ export async function listen(
             onSpeech();
         }
         quiet = audible ? 0 : quiet + frameMs;
-        if (quiet >= 900 || frames.length >= maxFrames) finish();
+        if (quiet >= 540 || frames.length >= maxFrames) finish();
     };
     node.onprocessorerror = onError;
     input.connect(node, 0, 0);

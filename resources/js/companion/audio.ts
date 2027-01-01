@@ -3,6 +3,7 @@ import type { Face } from './avatar';
 export type Phrase = {
     text: string;
     face: Face;
+    continuation?: boolean;
     pcm?: string | Int16Array;
     sampleRate?: number;
 };

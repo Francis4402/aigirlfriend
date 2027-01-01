@@ -1,4 +1,5 @@
 import { phonemize } from 'phonemizer';
+import { speechBoundary } from './persona.mjs';
 
 
 async function pronunciation(text) {
@@ -40,7 +41,7 @@ export function makeSpeaker(generate, sampleRate) {
         const pitch = 1 + energy * 0.04 - concern * 0.035;
         // Split at spoken boundaries, keeping contractions, initials, decimals
         // and formatted numbers together for the English phonemizer.
-        const parts = text.split(/(?<!\b(?:Mr|Mrs|Ms|Dr|Prof|St|Jr|Sr|[A-Z])\.)(?<=[,;:.!?])\s+|\s+[—–-]\s+/);
+        const parts = text.split(speechBoundary);
         const chunks = [];
         for (const [index, part] of parts.entries()) {
             const clause = part.trim();

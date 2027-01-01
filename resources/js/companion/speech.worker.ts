@@ -9,7 +9,9 @@ env.wasm.wasmPaths = {
     wasm: new URL(wasm, self.location.href).href,
     mjs: new URL(moduleUrl, self.location.href).href,
 };
-env.wasm.numThreads = self.crossOriginIsolated && navigator.hardwareConcurrency >= 6 ? 2 : 1;
+env.wasm.numThreads = self.crossOriginIsolated
+    ? Math.min(4, Math.max(1, Math.floor(navigator.hardwareConcurrency / 3)))
+    : 1;
 
 async function createVoice(model: Blob, tokens: Blob, voices: Blob) {
     const [session, tokenText, styles] = await Promise.all([

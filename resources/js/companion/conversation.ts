@@ -129,7 +129,12 @@ export function useConversation(reply: typeof streamReply = streamReply) {
                     };
                     playing.push(output.play(event, start, () => {
                         if (controller.signal.aborted) return;
-                        append({ role: 'assistant', text: event.text });
+                        const last = history.current.at(-1);
+                        if (event.continuation && last?.role === 'assistant') {
+                            last.text += ' ' + event.text;
+                        } else {
+                            append({ role: 'assistant', text: event.text });
+                        }
                         motion.audio = null;
                         setSubtitle('');
                     }));

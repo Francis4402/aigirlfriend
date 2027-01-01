@@ -185,7 +185,10 @@ export default function Welcome({ browserMode = false }: { browserMode?: boolean
                     <button aria-pressed={!chat.voice} onClick={() => chat.mode(false)}>
                         <MessageCircle />Text
                     </button>
-                    <button aria-pressed={chat.voice} disabled={voiceStatus.state !== 'ready'} onClick={() => chat.mode(true)}>
+                    <button aria-pressed={chat.voice} disabled={voiceStatus.state !== 'ready'} onClick={() => {
+                        chat.mode(true);
+                        void model?.prepareRecognition().catch(() => {});
+                    }}>
                         <Mic />Voice
                     </button>
                 </div>
